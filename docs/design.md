@@ -69,7 +69,7 @@ erDiagram
 | Category label stored | On every product of the category | Once per category |
 | Type 1 label correction | Updates every matching product row | Updates one category row |
 
-Both are updated in the same batch transaction. `sql/19_snowflake_compare.sql` shows that results are equal. No performance claim is made, because speed was not measured.
+Both are updated in the same batch transaction. `sql/07_analysis.sql` shows that results are equal. No performance claim is made, because speed was not measured.
 
 ## 5. Grain, keys and measures
 

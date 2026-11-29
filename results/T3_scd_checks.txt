@@ -2,8 +2,8 @@
 === LAB seller versions ===
 SellerKey|SellerID|City|State|OriginalSellerState|ValidFrom|ValidTo|IsCurrent|InsertedBatchID|LoadedAt
 ---------|--------|----|-----|-------------------|---------|-------|---------|---------------|--------
-1785|LAB_SELLER_01|sao paulo|SP|SP|2017-01-01 00:00:00|2018-01-01 00:00:00|0|1|2026-11-27 21:22:39.515
-2726|LAB_SELLER_01|rio de janeiro|RJ|SP|2018-01-01 00:00:00|9999-12-31 00:00:00|1|2|2026-11-27 21:23:28.488
+1785|LAB_SELLER_01|sao paulo|SP|SP|2017-01-01 00:00:00|2018-01-01 00:00:00|0|1|2026-11-29 16:06:19.238
+2726|LAB_SELLER_01|rio de janeiro|RJ|SP|2018-01-01 00:00:00|9999-12-31 00:00:00|1|2|2026-11-29 16:08:30.966
 === LAB facts and the seller version they use ===
 OrderID|PurchaseTimestamp|InsertedBatchID|SellerKey|State|ValidFrom|ValidTo
 -------|-----------------|---------------|---------|-----|---------|-------

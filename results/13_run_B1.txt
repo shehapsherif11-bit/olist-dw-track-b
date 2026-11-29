@@ -1,7 +1,7 @@
 ﻿Changed database context to 'OlistDW_Project'.
 RunID|BatchID|IsForced|StartTime|EndTime|Status|RowsStaged|RowsInserted|RowsUpdated|RowsRejected|ErrorText
 -----|-------|--------|---------|-------|------|----------|------------|-----------|------------|---------
-1|1|0|2026-11-27 21:22:22.307|2026-11-27 21:22:45.283|Success|252771|161192|0|0|NULL
+1|1|0|2026-11-29 16:05:38.501|2026-11-29 16:06:32.637|Success|252771|161192|0|0|NULL
 TargetTable|RowsInserted|RowsUpdated|RowsRejected
 -----------|------------|-----------|------------
 dw.DimCustomer|43714|0|0

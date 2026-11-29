@@ -75,7 +75,7 @@ The snowflake diagram is in [docs/diagrams/snowflake_schema.svg](docs/diagrams/s
 
 1. Download the [dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)
    and put the CSV files in a folder named `Data` in the project root.
-2. Set `@DataPath` in [sql/02_source_import.sql](sql/02_source_import.sql) to that folder.
+2. Set `@DataPath` in [sql/01_setup.sql](sql/01_setup.sql) to that folder.
 3. Run all scripts from PowerShell in the project root:
 
 ```powershell
@@ -91,29 +91,20 @@ Add `-Server .\SQLEXPRESS` to use another instance. Each output is saved in `res
 
 If SSMS shows a certificate error, select **Trust server certificate**.
 
-| Step | Script | Purpose |
+| Order | Script | What it does |
 |---|---|---|
 | 0 | `sql/00_reset.sql` | Reset only: **deletes** `OlistDW_Project` |
-| 1 | `sql/01_database_schemas.sql` | Database and schemas |
-| 2 | `sql/02_source_import.sql` | Import CSV files into `src` |
-| 3 | `sql/03_staging_etl_tables.sql` | `stg`, `lab` and `etl` tables |
-| 4 | `sql/04_prepare_batches.sql` | Batches B1–B3 and test records |
-| 5 | `sql/05_dw_sf_tables.sql` | Star, track table, snowflake, calendar |
-| 6 | `sql/06` … `sql/11` | ETL procedures, in number order |
-| 7 | `sql/12_mart_views.sql` | Reporting views |
-| 8 | `tests/T1_check_batch.sql` | Test check procedure |
-| 9 | `sql/13_run_B1.sql` | Initial full load |
-| 10 | `sql/14_run_B2.sql` | Incremental load, SCD, failure and retry, replay |
-| 11 | `sql/15_run_B3_replay.sql` | Late order, correction, replay |
-| 12 | `tests/T2` … `tests/T5` | Reconciliation, SCD, integrity, data quality |
-| 13 | `sql/19_snowflake_compare.sql` | Star versus snowflake |
-| 14 | `sql/18_olap.sql` | OLAP operations |
-| 15 | `sql/16_run_X1.sql` | Track B update test and replay |
-| 16 | `sql/17_track_b_queries.sql` | Three business queries |
-| 17 | `sql/20_batch_manifest.sql` | Batch manifest |
+| 1 | `sql/01_setup.sql` | Database, schemas, CSV import into `src` |
+| 2 | `sql/02_tables.sql` | Staging, control and test tables, batches, star, snowflake, calendar |
+| 3 | `sql/03_etl.sql` | Saves the ETL procedures (loads no data) |
+| 4 | `sql/04_views.sql` | Reporting views and the LAB check procedure (check T1) |
+| 5 | `sql/05_load.sql` | B1, B2 (SCD, failure and retry) and B3 (late order, correction, replay) |
+| 6 | `sql/06_tests.sql` | Checks T2 reconciliation, T3 SCD, T4 integrity, T5 data quality |
+| 7 | `sql/07_analysis.sql` | Star versus snowflake, then the OLAP operations |
+| 8 | `sql/08_track_b.sql` | Track B update test X1, three business queries, batch manifest |
 
-Run the load scripts (13–16) **once each after a reset**. Script 14 tests a failed B2 load,
-so it stops with an error if B2 is already loaded.
+Run `02`, `05` and `08` **once after a reset**. Each file is divided into parts with a `PART` heading.
+To show one step at a time in SSMS, select one part and press F5.
 
 ## Batches
 
@@ -150,6 +141,8 @@ no cost data. Details are in the [report](docs/report.md).
 
 All checks passed in the last full run.
 
+The files in `results/` are named after the separate scripts that were later merged into the files above. A new run writes files with the new names.
+
 **Test data:** records that start with `LAB_` are fictional. They have `IsTestData = 1` and exist only to
 test the loads. Business reports use `IsTestData = 0`. The seller relocation is simulated.
 
@@ -157,10 +150,9 @@ test the loads. Business reports use `IsTestData = 0`. The seller relocation is 
 
 ```text
 .
-├── sql/          numbered scripts: setup, ETL, loads, views, queries
-├── tests/        checks T1 to T5
+├── sql/          numbered scripts: setup, tables, ETL, views, load, tests, analysis, Track B
 ├── docs/         report, design, data dictionary, batch manifest, diagrams
-├── results/      output of every script from the last full run
+├── results/      script outputs (test evidence)
 ├── run_all.ps1   runs everything in order
 └── Data/         raw CSV files (not committed)
 ```

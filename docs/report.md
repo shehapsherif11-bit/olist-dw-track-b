@@ -40,7 +40,7 @@ Evidence: [T2_reconciliation.txt](../results/T2_reconciliation.txt), [T4_integri
 
 ## 4. OLAP outputs
 
-All five operations are in `sql/18_olap.sql`. Full output: [18_olap.txt](../results/18_olap.txt).
+All five operations are in `sql/07_analysis.sql`. Full output: [18_olap.txt](../results/18_olap.txt).
 
 | Operation | Level of detail |
 |---|---|

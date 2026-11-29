@@ -7,7 +7,7 @@ LAB_PRODUCT_01|20171101|300.00|30.00|1|1
 LAB_PRODUCT_02|20180201|200.00|20.00|1|1
 RunID|BatchID|IsForced|StartTime|EndTime|Status|RowsStaged|RowsInserted|RowsUpdated|RowsRejected|ErrorText
 -----|-------|--------|---------|-------|------|----------|------------|-----------|------------|---------
-9|4|0|2026-11-27 21:24:45.871|2026-11-27 21:24:48.110|Success|8|2|0|0|NULL
+9|4|0|2026-11-29 16:12:55.118|2026-11-29 16:13:00.469|Success|8|2|0|0|NULL
 TargetTable|RowsInserted|RowsUpdated|RowsRejected
 -----------|------------|-----------|------------
 dw.DimCustomer|0|0|0
@@ -39,10 +39,10 @@ BatchID|CheckName|Expected|Actual|Result
 === REPLAY X1 ===
 RunID|BatchID|IsForced|StartTime|EndTime|Status|RowsStaged|RowsInserted|RowsUpdated|RowsRejected|ErrorText
 -----|-------|--------|---------|-------|------|----------|------------|-----------|------------|---------
-10|4|0|2026-11-27 21:24:48.344|2026-11-27 21:24:48.344|Skipped|0|0|0|0|NULL
+10|4|0|2026-11-29 16:13:00.904|2026-11-29 16:13:00.904|Skipped|0|0|0|0|NULL
 RunID|BatchID|IsForced|StartTime|EndTime|Status|RowsStaged|RowsInserted|RowsUpdated|RowsRejected|ErrorText
 -----|-------|--------|---------|-------|------|----------|------------|-----------|------------|---------
-11|4|1|2026-11-27 21:24:48.344|2026-11-27 21:24:49.297|Success|8|0|0|0|NULL
+11|4|1|2026-11-29 16:13:00.904|2026-11-29 16:13:04.142|Success|8|0|0|0|NULL
 TargetTable|RowsInserted|RowsUpdated|RowsRejected
 -----------|------------|-----------|------------
 dw.DimCustomer|0|0|0

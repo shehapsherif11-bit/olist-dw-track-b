@@ -1,3 +1,7 @@
+/* ETL PROCEDURES: this file only saves procedures. It loads no data.
+   Safe to run again. */
+
+/* ==================== PART 1 of 6: extract and validate ==================== */
 /* ETL steps 1 and 2: EXTRACT one batch into staging, then VALIDATE it.
    Also creates the typed staging views (type conversion and text normalization). */
 USE OlistDW_Project;
@@ -506,5 +510,468 @@ BEGIN
     WHERE p.BatchID = @BatchID AND p.CategoryCode IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM stg.vwCategories c WHERE c.BatchID = @BatchID AND c.CategoryCode = p.CategoryCode)
     GROUP BY p.CategoryCode;
+END;
+GO
+
+/* ==================== PART 2 of 6: dimensions and snowflake ==================== */
+/* ETL step 3: load the dimensions (except DimSeller, see the next seller part) and the snowflake tables.
+   Surrogate keys never change: existing rows are updated, new members are inserted.
+   "EXISTS (SELECT new values EXCEPT SELECT old values)" is true only when a value changed,
+   and it treats two NULLs as equal.                                                     */
+USE OlistDW_Project;
+GO
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_NULLS ON;
+GO
+-- Saves the row counts of one target table for one run.
+CREATE OR ALTER PROCEDURE etl.usp_LogTable
+    @RunID INT, @TargetTable NVARCHAR(128), @Inserted INT = 0, @Updated INT = 0, @Rejected INT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    INSERT etl.LoadLogDetail (RunID, TargetTable, RowsInserted, RowsUpdated, RowsRejected)
+    VALUES (@RunID, @TargetTable, @Inserted, @Updated, @Rejected);
+END;
+GO
+CREATE OR ALTER PROCEDURE etl.usp_LoadDimProduct @BatchID INT, @RunID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @Inserted INT, @Updated INT;
+
+    -- SCD Type 1: a corrected category label overwrites the old label on every product of that category.
+    UPDATE p
+    SET CategoryLabelEN = c.CategoryLabelEN, LastBatchID = @BatchID, UpdatedAt = SYSDATETIME()
+    FROM dw.DimProduct p
+    JOIN stg.vwCategories c ON c.BatchID = @BatchID AND c.CategoryCode = p.CategoryCode
+    WHERE p.CategoryLabelEN <> c.CategoryLabelEN;
+    SET @Updated = @@ROWCOUNT;
+
+    SELECT s.ProductID, s.CategoryCode,
+           CASE WHEN s.CategoryCode IS NULL THEN N'Unknown'
+                ELSE COALESCE(c.CategoryLabelEN, s.CategoryCode) END AS CategoryLabelEN,
+           s.WeightG, s.LengthCm, s.HeightCm, s.WidthCm
+    INTO #Product
+    FROM stg.vwProducts s
+    LEFT JOIN stg.vwCategories c ON c.BatchID = s.BatchID AND c.CategoryCode = s.CategoryCode
+    WHERE s.BatchID = @BatchID;
+
+    UPDATE d
+    SET CategoryCode = s.CategoryCode, CategoryLabelEN = s.CategoryLabelEN, WeightG = s.WeightG,
+        LengthCm = s.LengthCm, HeightCm = s.HeightCm, WidthCm = s.WidthCm,
+        LastBatchID = @BatchID, UpdatedAt = SYSDATETIME()
+    FROM dw.DimProduct d
+    JOIN #Product s ON s.ProductID = d.ProductID
+    WHERE EXISTS (SELECT s.CategoryCode, s.CategoryLabelEN, s.WeightG, s.LengthCm, s.HeightCm, s.WidthCm
+                  EXCEPT
+                  SELECT d.CategoryCode, d.CategoryLabelEN, d.WeightG, d.LengthCm, d.HeightCm, d.WidthCm);
+    SET @Updated += @@ROWCOUNT;
+
+    INSERT dw.DimProduct (ProductID, CategoryCode, CategoryLabelEN, WeightG, LengthCm, HeightCm, WidthCm,
+                          InsertedBatchID, LastBatchID)
+    SELECT s.ProductID, s.CategoryCode, s.CategoryLabelEN, s.WeightG, s.LengthCm, s.HeightCm, s.WidthCm,
+           @BatchID, @BatchID
+    FROM #Product s
+    WHERE NOT EXISTS (SELECT 1 FROM dw.DimProduct d WHERE d.ProductID = s.ProductID);
+    SET @Inserted = @@ROWCOUNT;
+
+    EXEC etl.usp_LogTable @RunID, N'dw.DimProduct', @Inserted, @Updated;
+END;
+GO
+-- One row per person (customer_unique_id), not per customer_id.
+CREATE OR ALTER PROCEDURE etl.usp_LoadDimCustomer @BatchID INT, @RunID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @Inserted INT;
+
+    INSERT dw.DimCustomer (BusinessCustomerID, InsertedBatchID)
+    SELECT DISTINCT s.BusinessCustomerID, @BatchID
+    FROM stg.vwCustomers s
+    WHERE s.BatchID = @BatchID
+      AND NOT EXISTS (SELECT 1 FROM dw.DimCustomer d WHERE d.BusinessCustomerID = s.BusinessCustomerID);
+    SET @Inserted = @@ROWCOUNT;
+
+    EXEC etl.usp_LogTable @RunID, N'dw.DimCustomer', @Inserted;
+END;
+GO
+-- One row per normalized (City, State) pair.
+CREATE OR ALTER PROCEDURE etl.usp_LoadDimDeliveryLocation @BatchID INT, @RunID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @Inserted INT;
+
+    INSERT dw.DimDeliveryLocation (City, State, InsertedBatchID)
+    SELECT DISTINCT s.City, s.State, @BatchID
+    FROM stg.vwCustomers s
+    WHERE s.BatchID = @BatchID AND s.City IS NOT NULL AND s.State IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM dw.DimDeliveryLocation d WHERE d.City = s.City AND d.State = s.State);
+    SET @Inserted = @@ROWCOUNT;
+
+    EXEC etl.usp_LogTable @RunID, N'dw.DimDeliveryLocation', @Inserted;
+END;
+GO
+-- Snowflake: the category label is stored once in sf.DimCategory.
+CREATE OR ALTER PROCEDURE etl.usp_LoadSnowflake @RunID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @Inserted INT, @Updated INT;
+
+    SELECT DISTINCT CategoryCode, CategoryLabelEN INTO #Category
+    FROM dw.DimProduct WHERE CategoryCode IS NOT NULL;
+
+    UPDATE c SET CategoryLabelEN = s.CategoryLabelEN          -- Type 1: one row per category changes
+    FROM sf.DimCategory c JOIN #Category s ON s.CategoryCode = c.CategoryCode
+    WHERE c.CategoryLabelEN <> s.CategoryLabelEN;
+    SET @Updated = @@ROWCOUNT;
+
+    INSERT sf.DimCategory (CategoryCode, CategoryLabelEN)
+    SELECT s.CategoryCode, s.CategoryLabelEN FROM #Category s
+    WHERE NOT EXISTS (SELECT 1 FROM sf.DimCategory c WHERE c.CategoryCode = s.CategoryCode);
+    SET @Inserted = @@ROWCOUNT;
+    EXEC etl.usp_LogTable @RunID, N'sf.DimCategory', @Inserted, @Updated;
+
+    SELECT p.ProductKey, p.ProductID, ISNULL(c.CategoryKey, 0) AS CategoryKey,
+           p.WeightG, p.LengthCm, p.HeightCm, p.WidthCm
+    INTO #Product
+    FROM dw.DimProduct p
+    LEFT JOIN sf.DimCategory c ON c.CategoryCode = p.CategoryCode
+    WHERE p.ProductKey <> 0;
+
+    UPDATE t
+    SET CategoryKey = s.CategoryKey, WeightG = s.WeightG, LengthCm = s.LengthCm,
+        HeightCm = s.HeightCm, WidthCm = s.WidthCm
+    FROM sf.DimProduct t JOIN #Product s ON s.ProductKey = t.ProductKey
+    WHERE EXISTS (SELECT s.CategoryKey, s.WeightG, s.LengthCm, s.HeightCm, s.WidthCm
+                  EXCEPT
+                  SELECT t.CategoryKey, t.WeightG, t.LengthCm, t.HeightCm, t.WidthCm);
+    SET @Updated = @@ROWCOUNT;
+
+    INSERT sf.DimProduct (ProductKey, ProductID, CategoryKey, WeightG, LengthCm, HeightCm, WidthCm)
+    SELECT s.ProductKey, s.ProductID, s.CategoryKey, s.WeightG, s.LengthCm, s.HeightCm, s.WidthCm
+    FROM #Product s
+    WHERE NOT EXISTS (SELECT 1 FROM sf.DimProduct t WHERE t.ProductKey = s.ProductKey);
+    SET @Inserted = @@ROWCOUNT;
+    EXEC etl.usp_LogTable @RunID, N'sf.DimProduct', @Inserted, @Updated;
+END;
+GO
+
+/* ==================== PART 3 of 6: seller history (SCD Type 0 and 2) ==================== */
+/* DimSeller: Slowly Changing Dimensions.
+   Type 0  OriginalSellerState: set once, never changed. An attempt is logged and ignored.
+   Type 2  City/State: close the current row and insert a new version.
+   Effective dates are business dates. LoadedAt and BatchID only say when the row was loaded.
+   A version is valid when ValidFrom <= date < ValidTo.                                    */
+USE OlistDW_Project;
+GO
+SET QUOTED_IDENTIFIER ON;   -- required: DimSeller has a filtered index
+SET ANSI_NULLS ON;
+GO
+CREATE OR ALTER PROCEDURE etl.usp_LoadDimSeller @BatchID INT, @RunID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @Inserted INT, @Updated INT, @Rejected INT;
+    DECLARE @BatchStart DATETIME2(0) = (SELECT PurchaseFrom FROM etl.Batch WHERE BatchID = @BatchID);
+
+    SELECT SellerID, City, State, OriginalSellerState, EffectiveAt, IsExplicitChange
+    INTO #Seller
+    FROM stg.vwSellers WHERE BatchID = @BatchID;
+
+    /* Type 0: log an attempt to change the original state. Nothing is updated. */
+    INSERT etl.DataIssue (RunID, BatchID, TableName, SourceKey, IssueType, Reason)
+    SELECT @RunID, @BatchID, N'dw.DimSeller', s.SellerID, 'SCD0_IGNORED',
+           CONCAT(N'OriginalSellerState stays ', d.OriginalSellerState, N'; incoming value ', s.OriginalSellerState, N' ignored')
+    FROM #Seller s
+    JOIN dw.DimSeller d ON d.SellerID = s.SellerID AND d.IsCurrent = 1
+    WHERE s.IsExplicitChange = 1 AND s.OriginalSellerState <> d.OriginalSellerState
+      AND NOT EXISTS (SELECT 1 FROM etl.DataIssue x          -- a replay does not log it twice
+                      WHERE x.IssueType = 'SCD0_IGNORED' AND x.BatchID = @BatchID AND x.SourceKey = s.SellerID);
+
+    /* Sellers whose location differs from the current version */
+    SELECT s.SellerID, s.City, s.State, s.EffectiveAt, d.SellerKey AS OldSellerKey,
+           d.ValidFrom AS OldValidFrom, d.OriginalSellerState
+    INTO #Change
+    FROM #Seller s
+    JOIN dw.DimSeller d ON d.SellerID = s.SellerID AND d.IsCurrent = 1
+    WHERE EXISTS (SELECT s.City, s.State EXCEPT SELECT d.City, d.State);
+
+    -- A change needs a business effective date later than the current version starts.
+    INSERT etl.DataIssue (RunID, BatchID, TableName, SourceKey, IssueType, Reason)
+    SELECT @RunID, @BatchID, N'dw.DimSeller', SellerID, 'REJECT',
+           N'Location change without an effective date after the current ValidFrom'
+    FROM #Change WHERE EffectiveAt IS NULL OR EffectiveAt <= OldValidFrom;
+    SET @Rejected = @@ROWCOUNT;
+    DELETE FROM #Change WHERE EffectiveAt IS NULL OR EffectiveAt <= OldValidFrom;
+
+    /* Type 2, step 1: expire the old version */
+    UPDATE d
+    SET ValidTo = c.EffectiveAt, IsCurrent = 0, LastBatchID = @BatchID, UpdatedAt = SYSDATETIME()
+    FROM dw.DimSeller d JOIN #Change c ON c.OldSellerKey = d.SellerKey;
+    SET @Updated = @@ROWCOUNT;
+
+    /* Type 2, step 2: insert the new version. OriginalSellerState is copied (Type 0). */
+    INSERT dw.DimSeller (SellerID, City, State, OriginalSellerState, ValidFrom, ValidTo, IsCurrent,
+                         InsertedBatchID, LastBatchID)
+    SELECT SellerID, City, State, OriginalSellerState, EffectiveAt, '9999-12-31', 1, @BatchID, @BatchID
+    FROM #Change;
+    SET @Inserted = @@ROWCOUNT;
+
+    /* New sellers. B1 starts on 2017-01-01 (teaching baseline). Later batches start at the first
+       purchase in the batch, or at an earlier effective date when one is supplied.            */
+    SELECT i.SellerID, MIN(o.PurchaseTimestamp) AS FirstPurchase
+    INTO #FirstSale                       -- calculated once, then joined (much faster than a CTE here)
+    FROM stg.vwOrderItems i
+    JOIN stg.vwOrders o ON o.BatchID = i.BatchID AND o.OrderID = i.OrderID
+    WHERE i.BatchID = @BatchID
+    GROUP BY i.SellerID;
+
+    INSERT dw.DimSeller (SellerID, City, State, OriginalSellerState, ValidFrom, ValidTo, IsCurrent,
+                         InsertedBatchID, LastBatchID)
+    SELECT s.SellerID, s.City, s.State, s.State,
+           CASE WHEN @BatchID = 1 THEN CAST('2017-01-01' AS DATETIME2(0))
+                WHEN s.EffectiveAt < f.FirstPurchase THEN s.EffectiveAt
+                ELSE COALESCE(f.FirstPurchase, s.EffectiveAt, @BatchStart) END,
+           '9999-12-31', 1, @BatchID, @BatchID
+    FROM #Seller s
+    LEFT JOIN #FirstSale f ON f.SellerID = s.SellerID
+    WHERE NOT EXISTS (SELECT 1 FROM dw.DimSeller d WHERE d.SellerID = s.SellerID);
+    SET @Inserted += @@ROWCOUNT;
+
+    /* Check: effective periods of one seller must not overlap */
+    IF EXISTS (SELECT 1 FROM dw.DimSeller a
+               JOIN dw.DimSeller b ON b.SellerID = a.SellerID AND b.SellerKey > a.SellerKey
+               WHERE a.ValidFrom < b.ValidTo AND b.ValidFrom < a.ValidTo)
+        THROW 50010, 'DimSeller has overlapping effective periods.', 1;
+
+    EXEC etl.usp_LogTable @RunID, N'dw.DimSeller', @Inserted, @Updated, @Rejected;
+END;
+GO
+
+/* ==================== PART 4 of 6: FactSales ==================== */
+/* ETL steps 4 and 5: resolve surrogate keys and load dw.FactSales.
+   Only items of delivered orders are loaded. Items, payments and reviews are never joined here.
+   SellerKey = the seller version valid at the purchase time, even if the order arrives late.
+   Existing facts: only changed amounts are updated, so their keys are kept.                  */
+USE OlistDW_Project;
+GO
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_NULLS ON;
+GO
+CREATE OR ALTER PROCEDURE etl.usp_LoadFactSales @BatchID INT, @RunID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @Inserted INT, @Updated INT;
+
+    SELECT i.OrderID, i.OrderItemID,
+           CONVERT(INT, CONVERT(CHAR(8), o.PurchaseTimestamp, 112)) AS PurchaseDateKey,
+           o.PurchaseTimestamp,
+           ISNULL(p.ProductKey, 0)          AS ProductKey,
+           ISNULL(c.CustomerKey, 0)         AS CustomerKey,
+           ISNULL(s.SellerKey, 0)           AS SellerKey,
+           ISNULL(l.DeliveryLocationKey, 0) AS DeliveryLocationKey,
+           i.ItemSalesAmount, i.FreightAmount, i.IsTestData
+    INTO #Source
+    FROM stg.vwOrderItems i
+    JOIN stg.vwOrders o
+         ON o.BatchID = i.BatchID AND o.OrderID = i.OrderID AND o.OrderStatus = 'delivered'
+    LEFT JOIN stg.vwCustomers cu ON cu.BatchID = o.BatchID AND cu.CustomerID = o.CustomerID
+    LEFT JOIN dw.DimCustomer c   ON c.BusinessCustomerID = cu.BusinessCustomerID
+    LEFT JOIN dw.DimDeliveryLocation l ON l.City = cu.City AND l.State = cu.State  -- location of THIS order
+    LEFT JOIN dw.DimProduct p    ON p.ProductID = i.ProductID
+    LEFT JOIN dw.DimSeller s     ON s.SellerID = i.SellerID
+                                AND o.PurchaseTimestamp >= s.ValidFrom
+                                AND o.PurchaseTimestamp <  s.ValidTo
+    WHERE i.BatchID = @BatchID;
+
+    CREATE UNIQUE CLUSTERED INDEX CIX_Source ON #Source (OrderID, OrderItemID);
+
+    -- Changed amounts on existing source pairs
+    UPDATE f
+    SET ItemSalesAmount = s.ItemSalesAmount, FreightAmount = s.FreightAmount,
+        LastBatchID = @BatchID, LastRunID = @RunID, UpdatedAt = SYSDATETIME()
+    FROM dw.FactSales f
+    JOIN #Source s ON s.OrderID = f.OrderID AND s.OrderItemID = f.OrderItemID
+    WHERE f.ItemSalesAmount <> s.ItemSalesAmount OR f.FreightAmount <> s.FreightAmount;
+    SET @Updated = @@ROWCOUNT;
+
+    -- New source pairs
+    INSERT dw.FactSales (OrderID, OrderItemID, PurchaseDateKey, PurchaseTimestamp, ProductKey, CustomerKey,
+                         SellerKey, DeliveryLocationKey, ItemSalesAmount, FreightAmount, IsTestData,
+                         InsertedBatchID, LastBatchID, LastRunID)
+    SELECT s.OrderID, s.OrderItemID, s.PurchaseDateKey, s.PurchaseTimestamp, s.ProductKey, s.CustomerKey,
+           s.SellerKey, s.DeliveryLocationKey, s.ItemSalesAmount, s.FreightAmount, s.IsTestData,
+           @BatchID, @BatchID, @RunID
+    FROM #Source s
+    WHERE NOT EXISTS (SELECT 1 FROM dw.FactSales f WHERE f.OrderID = s.OrderID AND f.OrderItemID = s.OrderItemID);
+    SET @Inserted = @@ROWCOUNT;
+
+    EXEC etl.usp_LogTable @RunID, N'dw.FactSales', @Inserted, @Updated;
+END;
+GO
+
+/* ==================== PART 5 of 6: FactProductMonth (Track B) ==================== */
+/* Track B: dw.FactProductMonth.
+   Only the product-months touched by this run are recomputed from FactSales.
+   They are replaced, never added to, so a replay or a correction cannot double the totals.
+   MonthStartDateKey = DateKey of the first day of the month (YYYYMM01).                    */
+USE OlistDW_Project;
+GO
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_NULLS ON;
+GO
+CREATE OR ALTER PROCEDURE etl.usp_LoadFactProductMonth @BatchID INT, @RunID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @Replaced INT, @Written INT, @New INT;
+
+    SELECT DISTINCT ProductKey, PurchaseDateKey / 100 * 100 + 1 AS MonthStartDateKey, IsTestData
+    INTO #Affected
+    FROM dw.FactSales WHERE LastRunID = @RunID;
+
+    DELETE m
+    FROM dw.FactProductMonth m
+    JOIN #Affected a ON a.ProductKey = m.ProductKey AND a.MonthStartDateKey = m.MonthStartDateKey
+                    AND a.IsTestData = m.IsTestData;
+    SET @Replaced = @@ROWCOUNT;
+
+    INSERT dw.FactProductMonth (ProductKey, MonthStartDateKey, IsTestData, SalesAmount, FreightAmount,
+                                ItemCount, DistinctOrderCount, LastBatchID)
+    SELECT f.ProductKey, a.MonthStartDateKey, f.IsTestData,
+           SUM(f.ItemSalesAmount), SUM(f.FreightAmount), SUM(f.Quantity), COUNT(DISTINCT f.OrderID), @BatchID
+    FROM dw.FactSales f
+    JOIN #Affected a ON a.ProductKey = f.ProductKey
+                    AND a.MonthStartDateKey = f.PurchaseDateKey / 100 * 100 + 1
+                    AND a.IsTestData = f.IsTestData
+    GROUP BY f.ProductKey, a.MonthStartDateKey, f.IsTestData;
+    SET @Written = @@ROWCOUNT;
+    SET @New = @Written - @Replaced;
+
+    EXEC etl.usp_LogTable @RunID, N'dw.FactProductMonth', @New, @Replaced;
+END;
+GO
+
+/* ==================== PART 6 of 6: run one batch: transaction, log, reconcile ==================== */
+/* ETL step 6 and orchestration.
+   EXEC etl.usp_RunBatch @BatchID = 1;
+
+   - A batch that already succeeded is skipped (safe replay).
+   - Batches must run in order.
+   - @Force = 1 processes the LAST successful batch again. It must change nothing.
+     Older batches cannot be forced: they could bring back an old price or label.
+   - @SimulateFailure = 1 raises an error before the end, to test rollback and retry.
+   - All data changes of a batch are one transaction. The log row survives a rollback.  */
+USE OlistDW_Project;
+GO
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_NULLS ON;
+GO
+-- Stops the load when the warehouse does not match the accepted staging rows.
+CREATE OR ALTER PROCEDURE etl.usp_Reconcile @BatchID INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF EXISTS (
+        SELECT i.OrderID, i.OrderItemID, i.ItemSalesAmount, i.FreightAmount
+        FROM stg.vwOrderItems i
+        JOIN stg.vwOrders o ON o.BatchID = i.BatchID AND o.OrderID = i.OrderID AND o.OrderStatus = 'delivered'
+        WHERE i.BatchID = @BatchID
+        EXCEPT
+        SELECT OrderID, OrderItemID, ItemSalesAmount, FreightAmount FROM dw.FactSales)
+        THROW 50020, 'Reconciliation failed: staged delivered items do not match FactSales.', 1;
+
+    IF EXISTS (
+        SELECT IsTestData, SUM(ItemSalesAmount), SUM(FreightAmount), SUM(CAST(Quantity AS INT))
+        FROM dw.FactSales GROUP BY IsTestData
+        EXCEPT
+        SELECT IsTestData, SUM(SalesAmount), SUM(FreightAmount), SUM(ItemCount)
+        FROM dw.FactProductMonth GROUP BY IsTestData)
+        THROW 50021, 'Reconciliation failed: FactProductMonth totals do not match FactSales.', 1;
+END;
+GO
+CREATE OR ALTER PROCEDURE etl.usp_RunBatch
+    @BatchID INT, @Force BIT = 0, @SimulateFailure BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    DECLARE @Last INT = (SELECT LastSuccessfulBatchID FROM etl.LoadState WHERE StateID = 1);
+    DECLARE @RunID INT, @Staged INT, @Rejected INT;
+
+    IF NOT EXISTS (SELECT 1 FROM etl.Batch WHERE BatchID = @BatchID)
+        THROW 50030, 'Unknown BatchID. See etl.Batch.', 1;
+    IF @Force = 1 AND @BatchID <> @Last
+        THROW 50031, 'Only the last successful batch can be forced.', 1;
+    IF @BatchID > @Last + 1
+        THROW 50032, 'Batches must run in order. An earlier batch has not succeeded yet.', 1;
+
+    IF @BatchID <= @Last AND @Force = 0
+    BEGIN
+        INSERT etl.LoadLog (BatchID, IsForced, StartTime, EndTime, Status, RowsStaged, RowsInserted, RowsUpdated, RowsRejected)
+        VALUES (@BatchID, 0, SYSDATETIME(), SYSDATETIME(), 'Skipped', 0, 0, 0, 0);
+        SELECT * FROM etl.LoadLog WHERE RunID = SCOPE_IDENTITY();
+        RETURN;
+    END;
+
+    -- Loads are run one at a time. A row still marked Running belongs to a run that was cut off
+    -- (for example the window was closed), so its transaction was already rolled back.
+    UPDATE etl.LoadLog
+    SET Status = 'Failed', EndTime = SYSDATETIME(), ErrorText = N'Interrupted before completion'
+    WHERE Status = 'Running';
+
+    INSERT etl.LoadLog (BatchID, IsForced, StartTime, Status)
+    VALUES (@BatchID, @Force, SYSDATETIME(), 'Running');
+    SET @RunID = SCOPE_IDENTITY();
+
+    BEGIN TRY
+        BEGIN TRANSACTION;
+
+        EXEC etl.usp_ExtractBatch            @BatchID, @RunID;
+        EXEC etl.usp_ValidateBatch           @BatchID, @RunID;
+        EXEC etl.usp_LoadDimProduct          @BatchID, @RunID;   -- dimensions before facts
+        EXEC etl.usp_LoadDimCustomer         @BatchID, @RunID;
+        EXEC etl.usp_LoadDimDeliveryLocation @BatchID, @RunID;
+        EXEC etl.usp_LoadDimSeller           @BatchID, @RunID;
+        EXEC etl.usp_LoadSnowflake           @RunID;
+        EXEC etl.usp_LoadFactSales           @BatchID, @RunID;
+        EXEC etl.usp_LoadFactProductMonth    @BatchID, @RunID;
+
+        IF @SimulateFailure = 1
+            THROW 50099, 'Simulated failure (test of rollback and retry).', 1;
+
+        EXEC etl.usp_Reconcile @BatchID;
+
+        SELECT @Staged = COUNT(*) FROM etl.vwBatchManifest WHERE BatchID = @BatchID;
+        SELECT @Rejected = COUNT(*) FROM etl.DataIssue
+        WHERE RunID = @RunID AND IssueType IN ('REJECT', 'DUPLICATE');
+
+        -- The processed-batch marker moves only inside the successful transaction.
+        UPDATE etl.LoadState SET LastSuccessfulBatchID = @BatchID, UpdatedAt = SYSDATETIME() WHERE StateID = 1;
+
+        UPDATE etl.LoadLog
+        SET Status = 'Success', EndTime = SYSDATETIME(), RowsStaged = @Staged, RowsRejected = @Rejected,
+            RowsInserted = (SELECT SUM(RowsInserted) FROM etl.LoadLogDetail WHERE RunID = @RunID),
+            RowsUpdated  = (SELECT SUM(RowsUpdated)  FROM etl.LoadLogDetail WHERE RunID = @RunID)
+        WHERE RunID = @RunID;
+
+        COMMIT TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+
+        UPDATE etl.LoadLog
+        SET Status = 'Failed', EndTime = SYSDATETIME(), ErrorText = ERROR_MESSAGE()
+        WHERE RunID = @RunID;
+        THROW;
+    END CATCH;
+
+    SELECT * FROM etl.LoadLog WHERE RunID = @RunID;
+    SELECT TargetTable, RowsInserted, RowsUpdated, RowsRejected
+    FROM etl.LoadLogDetail WHERE RunID = @RunID ORDER BY TargetTable;
 END;
 GO

@@ -26,7 +26,7 @@ LAB seller versions|1|1|PASS
 === RETRY ===
 RunID|BatchID|IsForced|StartTime|EndTime|Status|RowsStaged|RowsInserted|RowsUpdated|RowsRejected|ErrorText
 -----|-------|--------|---------|-------|------|----------|------------|-----------|------------|---------
-3|2|0|2026-11-27 21:23:10.931|2026-11-27 21:23:35.827|Success|231376|134432|3|0|NULL
+3|2|0|2026-11-29 16:07:42.158|2026-11-29 16:08:49.047|Success|231376|134432|3|0|NULL
 TargetTable|RowsInserted|RowsUpdated|RowsRejected
 -----------|------------|-----------|------------
 dw.DimCustomer|39719|0|0
@@ -58,10 +58,10 @@ BatchID|CheckName|Expected|Actual|Result
 === REPLAY B2: the Type 1 and Type 2 changes must create no extra rows ===
 RunID|BatchID|IsForced|StartTime|EndTime|Status|RowsStaged|RowsInserted|RowsUpdated|RowsRejected|ErrorText
 -----|-------|--------|---------|-------|------|----------|------------|-----------|------------|---------
-4|2|0|2026-11-27 21:23:36.115|2026-11-27 21:23:36.115|Skipped|0|0|0|0|NULL
+4|2|0|2026-11-29 16:08:49.882|2026-11-29 16:08:49.882|Skipped|0|0|0|0|NULL
 RunID|BatchID|IsForced|StartTime|EndTime|Status|RowsStaged|RowsInserted|RowsUpdated|RowsRejected|ErrorText
 -----|-------|--------|---------|-------|------|----------|------------|-----------|------------|---------
-5|2|1|2026-11-27 21:23:36.115|2026-11-27 21:23:59.391|Success|231376|0|0|0|NULL
+5|2|1|2026-11-29 16:08:49.882|2026-11-29 16:09:58.347|Success|231376|0|0|0|NULL
 TargetTable|RowsInserted|RowsUpdated|RowsRejected
 -----------|------------|-----------|------------
 dw.DimCustomer|0|0|0

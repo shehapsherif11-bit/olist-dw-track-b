@@ -1,7 +1,7 @@
 ﻿Changed database context to 'OlistDW_Project'.
 RunID|BatchID|IsForced|StartTime|EndTime|Status|RowsStaged|RowsInserted|RowsUpdated|RowsRejected|ErrorText
 -----|-------|--------|---------|-------|------|----------|------------|-----------|------------|---------
-6|3|0|2026-11-27 21:24:00.850|2026-11-27 21:24:17.481|Success|75090|43706|2|0|NULL
+6|3|0|2026-11-29 16:11:11.924|2026-11-29 16:11:48.869|Success|75090|43706|2|0|NULL
 TargetTable|RowsInserted|RowsUpdated|RowsRejected
 -----------|------------|-----------|------------
 dw.DimCustomer|12342|0|0
@@ -38,10 +38,10 @@ LAB_ORDER_03|2017-11-10 10:00:00|3|3|1785|SP|300.00|30.00
 === REPLAY B3 ===
 RunID|BatchID|IsForced|StartTime|EndTime|Status|RowsStaged|RowsInserted|RowsUpdated|RowsRejected|ErrorText
 -----|-------|--------|---------|-------|------|----------|------------|-----------|------------|---------
-7|3|0|2026-11-27 21:24:18.084|2026-11-27 21:24:18.084|Skipped|0|0|0|0|NULL
+7|3|0|2026-11-29 16:11:50.178|2026-11-29 16:11:50.178|Skipped|0|0|0|0|NULL
 RunID|BatchID|IsForced|StartTime|EndTime|Status|RowsStaged|RowsInserted|RowsUpdated|RowsRejected|ErrorText
 -----|-------|--------|---------|-------|------|----------|------------|-----------|------------|---------
-8|3|1|2026-11-27 21:24:18.100|2026-11-27 21:24:33.118|Success|75090|0|0|0|NULL
+8|3|1|2026-11-29 16:11:50.194|2026-11-29 16:12:24.762|Success|75090|0|0|0|NULL
 TargetTable|RowsInserted|RowsUpdated|RowsRejected
 -----------|------------|-----------|------------
 dw.DimCustomer|0|0|0
